@@ -13,7 +13,22 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_CAROUSEL_ROOT = SKILL_DIR.parent / "news-carousel-v1"
+
+
+def _find_carousel_root() -> Path:
+    candidates = [
+        SKILL_DIR.parent / "news-carousel-v1",
+        SKILL_DIR.parent / "news-carousel-v1-main",
+        Path.home() / "Desktop" / "Antigravity IDE" / "news-carousel-v1-main",
+        Path.home() / "Desktop" / "Antigravity IDE" / "news-carousel-v1",
+    ]
+    for c in candidates:
+        if c.exists():
+            return c
+    return candidates[0]
+
+
+DEFAULT_CAROUSEL_ROOT = _find_carousel_root()
 
 CATEGORY_KO_MAP: Dict[str, str] = {
     "politics": "정치",
@@ -182,7 +197,10 @@ def _build_photo_pool(
     사용 가능한 고유 보도사진 풀과 duplicate_group 매핑을 생성합니다.
     """
     dup_group_by_path: Dict[str, str] = {}
-    meta_by_path: Dict[str, Dict[str, str]] = {}
+    meta_by_path: Dict[str, Dict[str, Any]] = {}
+    main_protagonists: List[str] = []
+    if manifest and isinstance(manifest.get("main_protagonists"), list):
+        main_protagonists = [str(x).strip() for x in manifest["main_protagonists"] if str(x).strip()]
 
     if manifest and isinstance(manifest.get("approved"), list):
         for item in manifest["approved"]:
@@ -193,11 +211,32 @@ def _build_photo_pool(
             dg = str(item.get("duplicate_group") or "").strip()
             if dg:
                 dup_group_by_path[key] = dg
+            featured = [str(x).strip() for x in (item.get("featured_people") or []) if str(x).strip()]
             meta_by_path[key] = {
                 "outlet": str(item.get("outlet") or "").strip(),
                 "original_filename": str(item.get("original_filename") or p.name).strip(),
                 "scene_desc": str(item.get("scene_desc") or "").strip(),
+                "featured_people": featured,
+                "is_supporting_only": bool(item.get("is_supporting_only", False)),
             }
+
+    def _is_allowed_protagonist_photo(p_key: str) -> bool:
+        if not main_protagonists:
+            return True
+        m = meta_by_path.get(p_key)
+        if not m:
+            return True
+        if m.get("is_supporting_only"):
+            return False
+        featured = m.get("featured_people") or []
+        if not featured:
+            # 인물 없는 매장 전경/상품/공간 사진은 허용
+            return True
+        # 인물이 나온 경우 오직 주인공(main_protagonists)만 등장해야 함 (타인 얼굴 배제)
+        return all(
+            any(mp in person or person in mp for mp in main_protagonists)
+            for person in featured
+        )
 
     pool: List[Dict[str, str]] = []
     seen_paths: Set[str] = set()
@@ -209,13 +248,15 @@ def _build_photo_pool(
         k = str(p).lower()
         if k in seen_paths:
             return
+        if not _is_allowed_protagonist_photo(k):
+            return
         seen_paths.add(k)
         m = meta_by_path.get(k, {})
-        resolved_outlet = outlet or m.get("outlet") or "보도사진"
+        resolved_outlet = outlet or str(m.get("outlet") or "") or "보도사진"
         pool.append({
             "image_path": str(p),
             "photo_outlet": resolved_outlet,
-            "original_filename": orig_name or m.get("original_filename") or p.name,
+            "original_filename": orig_name or str(m.get("original_filename") or "") or p.name,
             "text": _clean_text(text),
             "is_cover_candidate": "1" if is_cover else "0",
         })
@@ -224,16 +265,23 @@ def _build_photo_pool(
     for s in bible.get("slides", []):
         if s.get("is_ending"):
             continue
+        cand_paths: List[str] = []
         raw_p = str(s.get("image_path") or "").strip()
-        if not raw_p and isinstance(s.get("image_paths"), list) and s["image_paths"]:
-            raw_p = str(s["image_paths"][0] or "").strip()
-        _add_candidate(
-            raw_p,
-            outlet=str(s.get("photo_outlet") or "").strip(),
-            orig_name=str(s.get("original_filename") or "").strip(),
-            text=str(s.get("headline") or s.get("subtext") or ""),
-            is_cover=(s.get("index") == 1),
-        )
+        if raw_p:
+            cand_paths.append(raw_p)
+        if isinstance(s.get("image_paths"), list):
+            for ip in s["image_paths"]:
+                ip_s = str(ip or "").strip()
+                if ip_s and ip_s not in cand_paths:
+                    cand_paths.append(ip_s)
+        for cp in cand_paths:
+            _add_candidate(
+                cp,
+                outlet=str(s.get("photo_outlet") or "").strip(),
+                orig_name=str(s.get("original_filename") or "").strip(),
+                text=str(s.get("headline") or s.get("subtext") or ""),
+                is_cover=(s.get("index") == 1),
+            )
 
     # 2) photo_manifest approved 보충
     if manifest and isinstance(manifest.get("approved"), list):

@@ -21,7 +21,22 @@ from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_CAROUSEL_ROOT = SKILL_DIR.parent / "news-carousel-v1"
+
+
+def _find_carousel_root() -> Path:
+    candidates = [
+        SKILL_DIR.parent / "news-carousel-v1",
+        SKILL_DIR.parent / "news-carousel-v1-main",
+        Path.home() / "Desktop" / "Antigravity IDE" / "news-carousel-v1-main",
+        Path.home() / "Desktop" / "Antigravity IDE" / "news-carousel-v1",
+    ]
+    for c in candidates:
+        if c.exists():
+            return c
+    return candidates[0]
+
+
+DEFAULT_CAROUSEL_ROOT = _find_carousel_root()
 CAROUSEL_FONTS_DIR = DEFAULT_CAROUSEL_ROOT / "assets" / "fonts"
 
 REELS_W = 1080
@@ -359,12 +374,10 @@ def _round_corners(img: Image.Image, radius: int) -> Image.Image:
 def _decide_cut_layout(source: Image.Image) -> Dict[str, Any]:
     """
     사진 비율 및 얼굴 위치를 분석해 레이아웃 모드를 결정합니다.
-    - 기본: 모든 사진(세로/정방형/일반 가로)을 9:16 풀화면(Full-bleed) + OpenCV 얼굴 중심 보호 + 줌인(1.00->1.06)
-    - 예외: 아주 긴 와이드 사진(width/height >= 1.65)이면서 9:16 크롭 시 다수 인물/얼굴이 잘리는 경우에만
-            ambient_blur_bg + 둥근 모서리 매거진 프레임 사용
+    - 억지 액자 틀(블러 배경 + 둥근 사각형)을 배제하고, 모든 사진(세로/정방형/가로)을
+      9:16 풀화면(portrait_fullbleed) + OpenCV 얼굴 중심 보호 + 줌/패닝 모션으로 렌더링합니다.
     """
     sw, sh = source.size
-    aspect = sw / max(1, sh)
     upscale_9x16 = max(REELS_W / max(1, sw), REELS_H / max(1, sh))
 
     faces = _detect_faces(source)
@@ -375,23 +388,8 @@ def _decide_cut_layout(source: Image.Image) -> Dict[str, Any]:
     else:
         cx_norm, cy_norm = 0.5, 0.45
 
-    use_ambient_frame = False
-    if aspect >= 1.65:
-        # 9:16 풀블리드 시 가로로 남는 유효 폭 계산
-        eff_scale = REELS_H / max(1, sh)
-        crop_w = REELS_W / max(1e-6, eff_scale)
-        if len(faces) >= 2:
-            min_x = min(b[0] for b in faces)
-            max_x = max(b[0] + b[2] for b in faces)
-            if (max_x - min_x) > crop_w * 0.92:
-                use_ambient_frame = True
-        elif len(faces) == 0:
-            # 얼굴 미검출 초광각 와이드(예: 단체/전경 파노라마) 보호
-            use_ambient_frame = True
-
-    mode = "ambient_magazine" if use_ambient_frame else "portrait_fullbleed"
     return {
-        "mode": mode,
+        "mode": "portrait_fullbleed",
         "cx_norm": cx_norm,
         "cy_norm": cy_norm,
         "upscale": round(upscale_9x16, 2),
@@ -510,10 +508,11 @@ def _build_static_overlay_for_cut(
 
 def _render_ending_frame(cut: Dict[str, Any], profile: Dict[str, str], source_img: Image.Image) -> Image.Image:
     """엔딩 컷: 표지 사진 45% 반투명 실루엣 배경 + transparent_outline 배지 + 댓글 유도 질문 1줄."""
-    bg = _affine_zoom_crop(source_img, REELS_W, REELS_H, 0.5, 0.45, 1.03)
+    layout = _decide_cut_layout(source_img)
+    bg = _affine_zoom_crop(source_img, REELS_W, REELS_H, layout["cx_norm"], layout["cy_norm"], 1.03)
     bg = bg.filter(ImageFilter.GaussianBlur(radius=6))
     canvas = bg.convert("RGBA")
-    tint = Image.new("RGBA", (REELS_W, REELS_H), (0, 0, 0, 140))
+    tint = Image.new("RGBA", (REELS_W, REELS_H), (0, 0, 0, 115))
     canvas.alpha_composite(tint)
     draw = ImageDraw.Draw(canvas)
 
@@ -539,8 +538,8 @@ def _render_ending_frame(cut: Dict[str, Any], profile: Dict[str, str], source_im
     bd.rounded_rectangle(
         [rect_x, rect_y, rect_x + rect_w, rect_y + rect_h],
         radius=14,
-        fill=None,
-        outline=(255, 255, 255, 230),
+        fill=(0, 0, 0, 0),
+        outline=(255, 255, 255, 240),
         width=2,
     )
     canvas.alpha_composite(box_layer)
