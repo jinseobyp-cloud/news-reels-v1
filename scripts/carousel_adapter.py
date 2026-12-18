@@ -429,7 +429,8 @@ def convert_carousel_to_reels(
                 "original_filename": photo["original_filename"],
                 "photo_outlet": outlet,
                 "photo_credit": f"©사진 {outlet}",
-                "badge": category_ko if is_cover else f"{len(cuts):02d}",
+                "badge": "",
+                "category": category,
                 "headline": headline_txt,
                 "subtext": sub_txt,
             })
@@ -470,9 +471,10 @@ def convert_carousel_to_reels(
                 "original_filename": photo["original_filename"],
                 "photo_outlet": outlet,
                 "photo_credit": f"©사진 {outlet}",
-                "badge": category_ko,
+                "badge": "",
+                "category": category,
                 "headline": hook_hl,
-                "subtext": "자세한 내막은 캡션 확인 👇",
+                "subtext": "자세한 내막은 캡션 확인",
             })
         preroll_cfg = {"enabled": False, "duration_sec": 0.0}
 

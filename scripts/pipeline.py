@@ -7,6 +7,7 @@ pipeline.py — news-reels-v1 원패스 실행기
 
 import argparse
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -78,13 +79,17 @@ def main() -> None:
     bgm_dir.mkdir(parents=True, exist_ok=True)
     if args.bgm.strip():
         bgm_path = Path(args.bgm.strip())
+        print(f"[BGM] 선택된 음악: {bgm_path.name}")
     else:
         auto_bgms = sorted(
             [p for p in bgm_dir.iterdir() if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".m4a")]
         )
-        bgm_path = auto_bgms[0] if auto_bgms else None
+        cat_key = str(reels_bible.get("category") or "").strip().lower()
+        matched_bgms = [p for p in auto_bgms if cat_key and cat_key in p.name.lower()]
+        pool = matched_bgms if matched_bgms else auto_bgms
+        bgm_path = random.choice(pool) if pool else None
         if bgm_path:
-            print(f"      자동 BGM 선택: {bgm_path.name} (-16 LUFS 적용)")
+            print(f"[BGM] 선택된 음악: {bgm_path.name}")
 
     print("[3/3] 9:16 풀HD(1080x1920, 30fps) MP4 영상 렌더링 중...")
     render_info = render_reels_video(
